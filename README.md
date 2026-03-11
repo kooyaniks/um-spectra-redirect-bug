@@ -86,9 +86,37 @@ Request: GET /any-article/
 
 ## Fix
 
-### Option 1: Remove the `page-user` templates (Recommended)
+### Option 1: Patch UM's `filter_protected_posts()` (Recommended)
 
-Trash or delete the `page-user` templates from the database:
+This is the proper fix — it addresses the root cause in the code so templates can exist safely.
+
+In `wp-content/plugins/ultimate-member/includes/core/class-access.php`, find the `filter_protected_posts()` method. Inside the `foreach` loop, wrap the `exit(wp_redirect())` block in a main query check:
+
+```php
+// BEFORE (original):
+} elseif ( '1' == $restriction['_um_noaccess_action'] ) {
+    $curr = UM()->permalinks()->get_current_url();
+    // ... redirect logic ...
+    exit( wp_redirect( $redirect ) );
+}
+
+// AFTER (patched):
+} elseif ( '1' == $restriction['_um_noaccess_action'] ) {
+    if ( ! is_object( $query ) || ! is_a( $query, 'WP_Query' ) || $query->is_main_query() ) {
+        $curr = UM()->permalinks()->get_current_url();
+        // ... redirect logic ...
+        exit( wp_redirect( $redirect ) );
+    }
+}
+```
+
+See [`fix-code.php`](fix-code.php) for the full before/after with detailed comments.
+
+> **Note:** This modifies the UM plugin directly. It will be overwritten on plugin update — re-apply after updating UM until an official fix is released.
+
+### Option 2: Remove the `page-user` templates (Workaround)
+
+If you can't patch the plugin, remove the template that triggers the bug:
 
 ```sql
 UPDATE wp_posts
@@ -99,21 +127,22 @@ AND post_type = 'wp_template';
 
 Replace `wp_posts` with your prefixed table name if applicable.
 
-### Option 2: WP-CLI
+**Downsides:** Removing templates can break site styling for the User page, and the template may be recreated if someone edits templates in the Site Editor.
+
+### Option 3: WP-CLI
 
 ```bash
 wp post list --post_type=wp_template --name=page-user --format=ids | xargs -I{} wp post update {} --post_status=trash
 ```
 
-### Option 3: Via WordPress Admin
+### Option 4: Via WordPress Admin
 
 1. Go to **Appearance → Editor → Templates**
 2. Find any template named "Page: User" or "User"
 3. Delete it
 
-### What NOT to do
+### What does NOT work
 
-- **Don't recreate the `page-user` template** in the Site Editor — it will bring the bug back.
 - Setting `disable_restriction_pre_queries` in UM options does **not** fix this — the redirect logic in `filter_protected_posts` is separate.
 - Hooking into `wp_redirect` to cancel the redirect won't work because UM calls `exit()` regardless of the filter return value.
 
